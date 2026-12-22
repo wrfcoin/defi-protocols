@@ -16,7 +16,7 @@ python3 scripts/check_mission_guardrails.py --repo-root .
 python3 -m unittest scripts/test_check_mission_guardrails.py
 ```
 
-For Solidity changes, follow the README: from `contracts/`, run `npm install`, `npx hardhat compile`, and `npx hardhat test`. The testnet surface remains simulator-only.
+For Solidity changes, follow the README: from `contracts/`, use Node 22 or later and run `npm ci`, `npx hardhat compile`, and `npx hardhat test`. The testnet surface remains simulator-only.
 
 ## Branch and pull request flow
 
