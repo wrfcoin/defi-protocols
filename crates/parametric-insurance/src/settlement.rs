@@ -4,9 +4,15 @@
 //! On settlement:
 //! 1. Verify the observation window has closed.
 //! 2. Verify the reading is oracle-attested.
-//! 3. Evaluate the policy's `WeatherTrigger`.
-//! 4. If triggered → execute payout from vault, mark policy `TriggeredPaid`.
-//! 5. If not triggered → release reserved exposure, mark policy `Expired`.
+//! 3. Verify the reading was taken at the policy's place, inside its window.
+//! 4. Evaluate the policy's `WeatherTrigger`.
+//! 5. If triggered → execute payout from vault, mark policy `TriggeredPaid`.
+//! 6. If not triggered → release reserved exposure, mark policy `Expired`.
+//!
+//! A refused settlement changes neither the policy nor the vault.
+//!
+//! The reading must summarise the whole window (for example its maximum
+//! temperature): one reading decides the policy either way.
 
 use serde::{Deserialize, Serialize};
 use wrfcoin_defi_common::types::Timestamp;
@@ -64,6 +70,21 @@ impl SettlementEngine {
             return Err(InsuranceError::MissingOracleReading);
         }
 
+        // The reading must be about this policy's place and period.
+        let mismatch = |reason: &str| InsuranceError::ReadingMismatch {
+            policy_id: policy_id.as_str().to_string(),
+            reason: reason.into(),
+        };
+        if !policy.location.same_cell(&reading.location) {
+            return Err(mismatch("taken at another location"));
+        }
+        if !policy
+            .observation_window
+            .contains(Timestamp::new(reading.timestamp))
+        {
+            return Err(mismatch("taken outside the observation window"));
+        }
+
         // Clone fields needed after mutable borrow.
         let trigger_type_key = policy.trigger.type_key().to_string();
         let region_key = policy.location.region_key();
@@ -72,6 +93,11 @@ impl SettlementEngine {
 
         // Evaluate trigger.
         let triggered = trigger.evaluate(reading)?;
+
+        // Pay first: if the vault cannot pay, the policy must stay active.
+        if triggered {
+            vault.execute_payout(payout)?;
+        }
 
         // Mutate policy state.
         {
@@ -84,9 +110,7 @@ impl SettlementEngine {
         }
 
         if triggered {
-            // Release reserved exposure then execute payout.
             vault.release_exposure(payout, &trigger_type_key, &region_key);
-            vault.execute_payout(payout)?;
             Ok(SettlementOutcome::Triggered {
                 policy_id: policy_id.clone(),
                 payout_amount: payout.0,
@@ -159,7 +183,7 @@ mod tests {
 
     fn reading_attested(temp: f64, precip: f64, wind: f64, drought: f64) -> WeatherReading {
         WeatherReading::new_attested(
-            1000,
+            150, // inside window(100, 200)
             coord(),
             Some(temp),
             Some(precip),
@@ -324,6 +348,85 @@ mod tests {
             Timestamp::new(200),
         );
         assert!(result.is_err());
+    }
+
+    // ── Reading must belong to the policy ─────────────────────────────────
+
+    fn settle_with(reading: WeatherReading) -> InsuranceResult<SettlementOutcome> {
+        let mut store = PolicyStore::new();
+        let mut vault = funded_vault(100_000_000);
+        let policy = make_policy("m1", 10_000_000, WeatherTrigger::TemperatureAbove(35.0));
+        setup_policy(&mut store, &mut vault, policy);
+        let before = vault.total_assets;
+        let result = SettlementEngine::settle(
+            &mut store,
+            &mut vault,
+            &PolicyId::new("m1"),
+            &reading,
+            Timestamp::new(200),
+        );
+        if result.is_err() {
+            assert_eq!(vault.total_assets, before);
+            assert_eq!(vault.total_exposure, Amount::new(10_000_000));
+            assert_eq!(
+                store.get(&PolicyId::new("m1")).unwrap().state,
+                PolicyState::Active
+            );
+        }
+        result
+    }
+
+    #[test]
+    fn settlement_refuses_a_reading_from_another_place() {
+        let mut reading = reading_attested(40.0, 0.0, 0.0, 0.0);
+        reading.location = GeoCoordinate::new(25.8, -80.2);
+        assert!(matches!(
+            settle_with(reading),
+            Err(InsuranceError::ReadingMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn settlement_refuses_a_reading_outside_the_window() {
+        for timestamp in [99, 201] {
+            let mut reading = reading_attested(40.0, 0.0, 0.0, 0.0);
+            reading.timestamp = timestamp;
+            assert!(matches!(
+                settle_with(reading),
+                Err(InsuranceError::ReadingMismatch { .. })
+            ));
+        }
+        for timestamp in [100, 200] {
+            let mut reading = reading_attested(40.0, 0.0, 0.0, 0.0);
+            reading.timestamp = timestamp;
+            assert!(settle_with(reading).is_ok());
+        }
+    }
+
+    #[test]
+    fn failed_payout_leaves_the_policy_active() {
+        let mut store = PolicyStore::new();
+        let mut vault = funded_vault(100_000_000);
+        let policy = make_policy("f1", 50_000_000, WeatherTrigger::TemperatureAbove(35.0));
+        setup_policy(&mut store, &mut vault, policy);
+        vault.total_assets = Amount::new(1);
+
+        let result = SettlementEngine::settle(
+            &mut store,
+            &mut vault,
+            &PolicyId::new("f1"),
+            &reading_attested(40.0, 0.0, 0.0, 0.0),
+            Timestamp::new(200),
+        );
+        assert!(matches!(
+            result,
+            Err(InsuranceError::InsufficientCapital { .. })
+        ));
+        assert_eq!(
+            store.get(&PolicyId::new("f1")).unwrap().state,
+            PolicyState::Active
+        );
+        assert_eq!(vault.total_exposure, Amount::new(50_000_000));
     }
 
     // ── Already settled policy ─────────────────────────────────────────────

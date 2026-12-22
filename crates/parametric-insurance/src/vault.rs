@@ -154,6 +154,9 @@ impl InsuranceVault {
         }
 
         let shares_minted = self.assets_to_shares(amount)?;
+        if shares_minted == 0 {
+            return Err(InsuranceError::DepositTooSmall);
+        }
 
         self.total_assets =
             self.total_assets
@@ -443,6 +446,19 @@ mod tests {
     fn deposit_zero_fails() {
         let mut v = vault();
         assert!(v.deposit(addr(1), Amount::ZERO).is_err());
+    }
+
+    #[test]
+    fn deposit_that_mints_no_share_is_refused() {
+        let mut v = vault();
+        v.deposit(addr(1), Amount::new(10)).unwrap();
+        v.collect_premium(Amount::new(990)).unwrap(); // one share is now worth 100
+        let before = v.total_assets;
+        assert!(matches!(
+            v.deposit(addr(2), Amount::new(99)),
+            Err(InsuranceError::DepositTooSmall)
+        ));
+        assert_eq!(v.total_assets, before);
     }
 
     #[test]
