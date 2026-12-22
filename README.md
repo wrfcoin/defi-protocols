@@ -47,8 +47,16 @@ crates/
 ├── defi-common/      # Shared types, traits, errors
 ├── lending/          # Collateralized lending/borrowing
 ├── yield-farming/    # Yield farming & reward distribution
+├── auto-compound-vaults/ # Vaults that reinvest farm rewards
+├── liquid-staking/   # Liquid staking accounting
 ├── bonding-curve/    # Weather data subscription pricing curves
-└── amm/              # DEX / Automated Market Maker
+├── amm/              # DEX / Automated Market Maker
+├── twap-oracle/      # Time-weighted average prices
+├── parametric-insurance/ # Weather cover: triggers, pool, settlement
+├── weather-derivatives/  # Weather futures and options
+├── prediction-market/    # Forecast markets (LMSR pricing)
+├── revenue-sharing/  # Revenue pools and distribution
+└── defi-node/        # Opt-in quote simulator (`simulated:true`)
 
 contracts/            # Solidity EVM interfaces
 ├── contracts/
@@ -118,7 +126,7 @@ python3 -B scripts/score_metadata_leakage_risk.py
 
 ```bash
 cd contracts
-npm install
+npm ci
 npx hardhat compile
 npx hardhat test
 ```

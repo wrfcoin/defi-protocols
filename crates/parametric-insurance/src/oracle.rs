@@ -21,6 +21,21 @@ impl GeoCoordinate {
         }
     }
 
+    /// Whether both points fall in the same 0.1-degree cell, the resolution at
+    /// which station coordinates are public. Compares integers, never floats.
+    pub fn same_cell(&self, other: &Self) -> bool {
+        let cell = |v: f64| (v * 10.0).round() as i64;
+        self.is_valid()
+            && other.is_valid()
+            && cell(self.latitude) == cell(other.latitude)
+            && cell(self.longitude) == cell(other.longitude)
+    }
+
+    /// Finite and inside the ranges of latitude and longitude.
+    pub fn is_valid(&self) -> bool {
+        (-90.0..=90.0).contains(&self.latitude) && (-180.0..=180.0).contains(&self.longitude)
+    }
+
     /// Returns a simple region key string for geographic diversification tracking.
     /// Bucketed to 10-degree grid cells.
     pub fn region_key(&self) -> String {

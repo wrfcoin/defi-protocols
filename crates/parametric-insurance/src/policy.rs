@@ -149,6 +149,11 @@ impl ObservationWindow {
         Self { start, end }
     }
 
+    /// True if `time` is inside the window. Both ends are included.
+    pub fn contains(&self, time: Timestamp) -> bool {
+        time >= self.start && time <= self.end
+    }
+
     /// True if the window has fully elapsed (end <= now).
     pub fn is_closed(&self, now: Timestamp) -> bool {
         now >= self.end
@@ -251,7 +256,7 @@ impl PolicyStore {
     /// Register a new policy. Fails if a policy with the same ID already exists.
     pub fn register(&mut self, policy: ParametricPolicy) -> InsuranceResult<()> {
         if self.policies.contains_key(&policy.policy_id) {
-            return Err(InsuranceError::PolicyNotFound {
+            return Err(InsuranceError::DuplicatePolicy {
                 policy_id: policy.policy_id.as_str().to_string(),
             });
         }

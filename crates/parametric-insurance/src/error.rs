@@ -7,6 +7,9 @@ pub enum InsuranceError {
     #[error("policy {policy_id} not found")]
     PolicyNotFound { policy_id: String },
 
+    #[error("policy {policy_id} already exists")]
+    DuplicatePolicy { policy_id: String },
+
     #[error("policy {policy_id} is not in Active state (current: {state})")]
     PolicyNotActive { policy_id: String, state: String },
 
@@ -42,6 +45,12 @@ pub enum InsuranceError {
 
     #[error("oracle reading is stale or missing")]
     MissingOracleReading,
+
+    #[error("oracle reading does not belong to policy {policy_id}: {reason}")]
+    ReadingMismatch { policy_id: String, reason: String },
+
+    #[error("deposit is too small to mint a vault share")]
+    DepositTooSmall,
 
     #[error("deposit amount must be non-zero")]
     ZeroDeposit,

@@ -183,6 +183,14 @@ impl FuturesBook {
             return Err(DerivativesError::AlreadySettled { id: future_id.0 });
         }
 
+        // One position per trader and future: a second one must not silently
+        // replace the first and erase its profit or loss.
+        if self.positions.contains_key(&(future_id, trader)) {
+            return Err(DerivativesError::InvalidParameter {
+                reason: "trader already holds a position on this future".into(),
+            });
+        }
+
         let position =
             FuturePosition::new(future_id, trader, is_long, contracts, entry_price_scaled);
         self.positions.insert((future_id, trader), position);
@@ -311,6 +319,20 @@ mod tests {
         let payouts = book.settle(id, 60_000_000).unwrap();
         assert_eq!(payouts.len(), 1);
         assert_eq!(payouts[0].1, 10 * 10_000_000i128);
+    }
+
+    #[test]
+    fn second_position_does_not_replace_the_first() {
+        let mut book = FuturesBook::new();
+        let id = book
+            .create_future(make_temp_index(100, 200), 200, Amount::new(1_000_000))
+            .unwrap();
+        book.open_position(id, addr(1), true, 10, 50_000_000)
+            .unwrap();
+        assert!(book
+            .open_position(id, addr(1), false, 1, 60_000_000)
+            .is_err());
+        assert_eq!(book.get_position(id, addr(1)).unwrap().contracts, 10);
     }
 
     #[test]
