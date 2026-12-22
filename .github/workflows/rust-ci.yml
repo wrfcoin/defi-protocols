@@ -100,6 +100,24 @@ jobs:
       - name: Run tests
         run: cargo test --workspace
 
+  solidity-test:
+    name: Solidity Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - run: npm ci
+
+      - run: npx hardhat test
+
   fmt:
     name: Rustfmt
     runs-on: ubuntu-latest
@@ -136,7 +154,7 @@ jobs:
 
   gate:
     name: CI Gate
-    needs: [cargo-check, clippy, test, fmt, audit]
+    needs: [cargo-check, clippy, test, solidity-test, fmt, audit]
     runs-on: ubuntu-latest
     if: always()
     steps:
@@ -145,6 +163,7 @@ jobs:
           if [[ "${{ needs.cargo-check.result }}" != "success" || \
                 "${{ needs.clippy.result }}" != "success" || \
                 "${{ needs.test.result }}" != "success" || \
+                "${{ needs.solidity-test.result }}" != "success" || \
                 "${{ needs.fmt.result }}" != "success" || \
                 "${{ needs.audit.result }}" != "success" ]]; then
             echo "::error::CI gate failed: one or more checks did not pass"

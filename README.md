@@ -126,7 +126,7 @@ python3 -B scripts/score_metadata_leakage_risk.py
 
 ```bash
 cd contracts
-npm install
+npm ci
 npx hardhat compile
 npx hardhat test
 ```
