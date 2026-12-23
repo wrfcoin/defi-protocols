@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 use axum::{
     extract::{Path as AxumPath, State},
@@ -101,6 +101,11 @@ pub fn load_state(path: impl AsRef<Path>) -> Result<AppState, String> {
         toml::from_str(&raw).map_err(|error| format!("invalid pool fixture: {error}"))?;
     if fixture.pools.is_empty() {
         return Err("pool fixture must contain at least one pool".into());
+    }
+    // A quote names its pool by id alone, so a repeated id would hide a pool.
+    let mut ids = HashSet::new();
+    if let Some(pool) = fixture.pools.iter().find(|pool| !ids.insert(pool.id)) {
+        return Err(format!("pool id {} is used more than once", pool.id));
     }
 
     let pools = fixture
