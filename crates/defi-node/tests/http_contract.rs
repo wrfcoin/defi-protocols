@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use defi_node::{load_state, router};
 use reqwest::{Client, StatusCode};
@@ -8,7 +8,10 @@ use wrfcoin_amm::swap::SwapEngine;
 use wrfcoin_defi_common::Amount;
 
 async fn server() -> (String, JoinHandle<()>) {
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/pools.toml");
+    serve(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/pools.toml")).await
+}
+
+async fn serve(fixture: &Path) -> (String, JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = router(load_state(fixture).unwrap());
@@ -177,6 +180,66 @@ async fn no_route_accepts_state_change() {
                 .status();
             assert!(status == StatusCode::METHOD_NOT_ALLOWED || status == StatusCode::NOT_FOUND);
         }
+    }
+    task.abort();
+}
+
+/// Write a fixture of `(id, reserve_b)` pools to a file of its own.
+fn pools_file(name: &str, pools: &[(u64, u64)]) -> PathBuf {
+    let text: String = pools
+        .iter()
+        .map(|(id, reserve_b)| {
+            format!(
+                "[[pools]]\nid = {id}\nasset_a = \"WRF\"\nasset_b = \"USDx\"\n\
+                 reserve_a = \"100000000000\"\nreserve_b = \"{reserve_b}\"\nfee_rate_bps = 30\n"
+            )
+        })
+        .collect();
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn duplicate_pool_ids_are_refused_in_either_order() {
+    let (small, large) = (250_000_000_000, 500_000_000_000);
+    for (name, reserves) in [
+        ("duplicate_small_first.toml", [small, large]),
+        ("duplicate_large_first.toml", [large, small]),
+    ] {
+        let path = pools_file(name, &[(7, reserves[0]), (8, small), (7, reserves[1])]);
+        let error = load_state(path).err().expect("duplicate ids must not load");
+        assert_eq!(error, "pool id 7 is used more than once");
+    }
+}
+
+#[tokio::test]
+async fn pools_with_different_ids_quote_from_their_own_reserves() {
+    let path = pools_file(
+        "distinct.toml",
+        &[(7, 250_000_000_000), (8, 500_000_000_000)],
+    );
+    let (base, task) = serve(&path).await;
+    for (id, reserve_out) in [(7, 250_000_000_000_u128), (8, 500_000_000_000)] {
+        let body: Value = Client::new()
+            .post(format!("{base}/api/defi/pools/{id}/quote"))
+            .json(&json!({"amount_in":"100000000", "direction":"a_to_b"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let expected = SwapEngine::new()
+            .get_amount_out(
+                Amount::new(100_000_000),
+                Amount::new(100_000_000_000),
+                Amount::new(reserve_out),
+                30,
+            )
+            .unwrap();
+        assert_eq!(body["pool_id"], id);
+        assert_eq!(body["amount_out"], expected.to_string());
     }
     task.abort();
 }
